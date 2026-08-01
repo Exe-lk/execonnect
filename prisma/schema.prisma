@@ -1,0 +1,198 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../app/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// SaaS Platform — Tenant Management
+// ---------------------------------------------------------------------------
+
+model Tenant {
+  id           String   @id @default(uuid())
+  name         String
+  status       String   @default("active") // active | suspended | deleted
+  customDomain String?  @unique @map("custom_domain")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  branding      TenantBranding?
+  subscriptions Subscription[]
+  invoices      Invoice[]
+  users         User[]
+  invitations   UserInvitation[]
+  apiKeys       ApiManagement[]
+  auditLogs     AuditLog[]
+
+  @@index([status])
+  @@map("tenants")
+}
+
+model TenantBranding {
+  tenantId          String   @id @map("tenant_id")
+  logoUrl           String?  @map("logo_url")
+  coverImageUrl     String?  @map("cover_image_url")
+  brandColors       Json?    @map("brand_colors")
+  emailTemplateJson Json?    @map("email_template_json")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@map("tenant_branding")
+}
+
+// ---------------------------------------------------------------------------
+// SaaS Platform — Packages, Subscriptions & Licensing
+// ---------------------------------------------------------------------------
+
+model Package {
+  id                    Int      @id @default(autoincrement())
+  name                  String   @unique
+  maxEmployees          Int      @map("max_employees")
+  maxCards              Int      @map("max_cards")
+  maxLeads              Int      @map("max_leads")
+  maxProperties         Int      @map("max_properties")
+  maxStorageMb          Int      @map("max_storage_mb")
+  maxApiCallsPerMonth   Int      @map("max_api_calls_per_month")
+  priceMonthly          Decimal  @map("price_monthly") @db.Decimal(10, 2)
+  priceYearly           Decimal  @map("price_yearly") @db.Decimal(10, 2)
+  featureFlags          Json     @map("feature_flags")
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  subscriptions Subscription[]
+
+  @@map("packages")
+}
+
+model Subscription {
+  id               String    @id @default(uuid())
+  tenantId         String    @map("tenant_id")
+  packageId        Int       @map("package_id")
+  billingCycle     String    @map("billing_cycle") // monthly | annual
+  status           String // trial | active | past_due | expired | suspended
+  startDate        DateTime  @map("start_date")
+  currentPeriodEnd DateTime  @map("current_period_end")
+  canceledAt       DateTime? @map("canceled_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id])
+  package  Package   @relation(fields: [packageId], references: [id])
+  invoices Invoice[]
+
+  @@index([tenantId, status])
+  @@map("subscriptions")
+}
+
+// ---------------------------------------------------------------------------
+// SaaS Platform — Billing & Payments
+// ---------------------------------------------------------------------------
+
+model Invoice {
+  id                 String   @id @default(uuid())
+  tenantId           String   @map("tenant_id")
+  subscriptionId     String   @map("subscription_id")
+  amount             Decimal  @db.Decimal(10, 2)
+  tax                Decimal  @default(0) @db.Decimal(10, 2)
+  discount           Decimal  @default(0) @db.Decimal(10, 2)
+  couponCode         String?  @map("coupon_code")
+  status             String // paid | unpaid | refunded
+  paymentReceiptUrl  String?  @map("payment_receipt_url")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id])
+  subscription Subscription @relation(fields: [subscriptionId], references: [id])
+  payments     Payment[]
+
+  @@map("invoices")
+}
+
+model Payment {
+  id               String   @id @default(uuid())
+  invoiceId        String   @map("invoice_id")
+  gateway          String   @default("PayHere")
+  gatewayReference String?  @map("gateway_reference")
+  amount           Decimal  @db.Decimal(10, 2)
+  status           String // success | failed | reversed
+  errorLog         String?  @map("error_log") @db.Text
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id])
+
+  @@map("payments")
+}
+
+// ---------------------------------------------------------------------------
+// SaaS Platform — Authentication & Onboarding
+// ---------------------------------------------------------------------------
+
+model User {
+  id                String   @id @default(uuid())
+  tenantId          String?  @map("tenant_id")
+  email             String   @unique
+  passwordHash      String   @map("password_hash")
+  role              String // super_admin | org_admin | employee
+  isEmailVerified   Boolean  @default(false) @map("is_email_verified")
+  twoFactorEnabled  Boolean  @default(false) @map("two_factor_enabled")
+  twoFactorSecret   String?  @map("two_factor_secret")
+  status            String   @default("active") // active | suspended
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  tenant    Tenant?    @relation(fields: [tenantId], references: [id])
+  auditLogs AuditLog[]
+
+  @@index([tenantId, role])
+  @@map("users")
+}
+
+model UserInvitation {
+  id        String   @id @default(uuid())
+  tenantId  String   @map("tenant_id")
+  email     String
+  role      String
+  token     String   @unique
+  status    String   @default("pending") // pending | accepted | revoked
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@map("user_invitations")
+}
+
+// ---------------------------------------------------------------------------
+// SaaS Platform — API Management & Audit
+// ---------------------------------------------------------------------------
+
+model ApiManagement {
+  id                  String   @id @default(uuid())
+  tenantId            String   @map("tenant_id")
+  apiKeyHash          String   @map("api_key_hash")
+  rateLimitPerMinute  Int      @default(60) @map("rate_limit_per_minute")
+  isActive            Boolean  @default(true) @map("is_active")
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@map("api_management")
+}
+
+model AuditLog {
+  id        BigInt   @id @default(autoincrement())
+  tenantId  String?  @map("tenant_id")
+  userId    String?  @map("user_id")
+  action    String
+  ipAddress String?  @map("ip_address")
+  userAgent String?  @map("user_agent")
+  payload   Json?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id])
+  user   User?   @relation(fields: [userId], references: [id])
+
+  @@index([tenantId, createdAt])
+  @@index([action, createdAt])
+  @@map("audit_logs")
+}
